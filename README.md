@@ -37,6 +37,7 @@ This separation is intentional: Gitleaks owns secrets, CodeQL owns source-code d
 ```
 src/demo_app/                 Small Flask application
 tests/                        Unit tests
+scripts/codeql_gate.py         Tested SARIF severity gate
 terraform/                    Secure S3 Terraform example
 .github/workflows/ci.yml      Push/PR/manual trigger
 .github/workflows/reusable-security.yml
@@ -52,7 +53,7 @@ Python 3.11+ is required.
 
 ```bash
 python -m pip install -e ".[dev]"
-python -m ruff check src tests
+python -m ruff check src tests scripts
 python -m pytest -q
 python -m flask --app demo_app.app:app run --port 8080
 ```
@@ -120,7 +121,7 @@ To demonstrate the PR-only dependency gate, create a throwaway branch, add an in
 
 ## Reuse with another app
 
-Keep `reusable-security.yml`, scanner configuration files, and the `security_gate` job. A caller workflow needs only:
+Keep `reusable-security.yml`, scanner configuration files, `scripts/codeql_gate.py`, and the `security_gate` job. A caller workflow needs only:
 
 ```yaml
 jobs:
@@ -135,6 +136,9 @@ Adjust the Python install/test commands, CodeQL paths, Terraform directory, imag
 ## Validation performed
 
 - Ruff passed on `src` and `tests`.
-- Pytest passed: 2 tests.
+- Pytest passed: 73 tests, including application and SARIF gate tests.
 - Both GitHub Actions YAML files parsed successfully.
 - Docker/Trivy, Checkov, and GitHub-hosted Action execution require a running Docker daemon or a pushed GitHub repository; they are configured for GitHub-hosted Ubuntu runners and should be the next execution target.
+
+See [SECURITY-VALIDATION.md](SECURITY-VALIDATION.md) for the CodeQL investigation,
+verified scanner evidence, local clean/demo results, and remaining GitHub checks.

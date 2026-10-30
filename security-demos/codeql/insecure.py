@@ -1,6 +1,12 @@
-"""Intentionally unsafe training-only code; excluded from normal CodeQL scans."""
+"""Isolated CodeQL training app. Never import, deploy, or run this fixture."""
+
+from flask import Flask, request
+
+demo_app = Flask(__name__)
 
 
-def evaluate_user_expression(expression: str) -> object:
-    # DEMO ONLY: CodeQL should flag this as code injection when demo mode is used.
-    return eval(expression)  # noqa: S307
+@demo_app.get("/training/evaluate")
+def evaluate_user_expression() -> str:
+    """DEMO ONLY: recognizable HTTP source flowing directly to a code-execution sink."""
+    expression = request.args["expression"]
+    return str(eval(expression))
