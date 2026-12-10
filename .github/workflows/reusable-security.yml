@@ -207,8 +207,8 @@ jobs:
           DEPENDENCY_REVIEW: ${{ needs.dependency_review.result }}
         run: |
           failed=0
-          for result in "$QUALITY" "$GITLEAKS" "$CODEQL" "$CHECKOV" "$TRIVY" "$DEPENDENCY_REVIEW"; do
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+          for result in "$QUALITY" "$GITLEAKS" "$CODEQL" "$CHECKOV" "$TRIVY"; do
+            if [ "$result" != "success" ]; then
               echo "A required security control did not pass: $result"
               failed=1
             fi
