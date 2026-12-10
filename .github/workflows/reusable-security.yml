@@ -205,12 +205,42 @@ jobs:
           CHECKOV: ${{ needs.infrastructure.result }}
           TRIVY: ${{ needs.container.result }}
           DEPENDENCY_REVIEW: ${{ needs.dependency_review.result }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           failed=0
-          for result in "$QUALITY" "$GITLEAKS" "$CODEQL" "$CHECKOV" "$TRIVY"; do
+          echo "Workflow event: $EVENT_NAME"
+          check_required() {
+            local name="$1"
+            local result="$2"
+          
             if [ "$result" != "success" ]; then
-              echo "A required security control did not pass: $result"
+              echo "[FAIL] $name: $result"
               failed=1
+            else
+              echo "[PASS] $name: $result"
             fi
-          done
+          }
+          check_required "Quality" "$QUALITY"
+          check_required "Gitleaks" "$GITLEAKS"
+          check_required "CodeQL" "$CODEQL"
+          check_required "Checkov" "$CHECKOV"
+          check_required "Trivy" "$TRIVY"
+          # Validate conditional security controls
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            check_required "Dependency Review" "$DEPENDENCY_REVIEW"
+          else
+            if [ "$DEPENDENCY_REVIEW" = "skipped" ]; then
+              echo "[SKIP] Dependency Review: not a pull request"
+            else
+              check_required "Dependency Review" "$DEPENDENCY_REVIEW"
+            fi
+          fi
+          
+          # Final security gate decision
+          if [ "$failed" -eq 0 ]; then
+            echo "Security Gate: PASSED"
+          else
+            echo "Security Gate: FAILED"
+          fi
+          
           exit "$failed"
