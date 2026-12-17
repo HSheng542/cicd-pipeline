@@ -1,8 +1,154 @@
 # Security pipeline validation
+## Security gate and branch protection validation — December 2026
 
-Validated locally and against existing GitHub evidence on 2026-10-27.
-Work branch: `fix/security-validation`, based on `main` commit `1d32da0`.
-No fixes have been pushed or merged. GitHub runs using this fix remain pending approval.
+### Current status
+
+- Validation date: 2026-12-17
+- Implementation branch: `lab/security-gate-week1`
+- Repository visibility: Public
+- Code Scanning: Operational
+- Centralized security gate: Implemented and validated
+- Main branch protection: Active
+
+### GitHub Actions validation
+
+| Test scenario | Run | Expected | Actual |
+|---|---|---|---|
+| Clean manual execution after visibility correction | [Run #39](https://github.com/HSheng542/cicd-pipeline/actions/runs/47782111275) | Pass | Pass |
+| Clean execution with improved security gate | [Run #43](https://github.com/HSheng542/cicd-pipeline/actions/runs/48515609545) | Pass | Pass |
+| Intentional security violations | [Run #44](https://github.com/HSheng542/cicd-pipeline/actions/runs/48516169125) | Fail | Fail |
+| Clean pull request | [Run #45](https://github.com/HSheng542/cicd-pipeline/actions/runs/49756505437) | Pass | Pass |
+| Intentional unit test failure | [Run #46](https://github.com/HSheng542/cicd-pipeline/actions/runs/49971558181) | Fail | Fail |
+
+### Centralized security gate
+
+Mandatory controls:
+- Lint and unit tests
+- Gitleaks
+- CodeQL
+- Checkov
+- Trivy
+
+Conditional control:
+- Dependency Review is mandatory for pull requests.
+- Dependency Review may be skipped during non-PR executions.
+
+The final security gate uses `if: always()` to evaluate upstream job results even when a prerequisite fails. Mandatory controls must report success. Failed, cancelled or unexpectedly skipped mandatory controls cause the gate to fail.
+
+### Local security gate validation
+
+| Scenario | Expected exit code | Actual exit code |
+|---|---|---|
+| Mandatory CodeQL job skipped | 1 | 1 |
+| Mandatory Gitleaks job cancelled | 1 | 1 |
+| Dependency Review skipped during PR | 1 | 1 |
+| All PR controls successful | 0 | 0 |
+
+### Repository branch protection
+
+Ruleset: `protect-main`
+
+| Policy | Configuration |
+|---|---|
+| Enforcement | Active |
+| Protected branch | `main` |
+| Pull request required | Enabled |
+| Required Security gate | Enabled |
+| Require up-to-date branches | Enabled |
+| Force pushes | Blocked |
+| Branch deletions | Restricted |
+| Bypass actors | None |
+| Required approvals | 0 — solo project |
+
+### Merge enforcement evidence
+
+| Test | Evidence | Result |
+|---|---|---|
+| Clean PR | [PR #26](https://github.com/HSheng542/cicd-pipeline/pull/26) | Merge permitted |
+| Failed PR | [PR #27](https://github.com/HSheng542/cicd-pipeline/pull/27) | Merge blocked |
+| Direct push to main | GitHub error GH013 | Push rejected |
+
+The negative PR intentionally modified a unit test assertion without introducing a real application vulnerability. The Quality job failed, the final Security gate returned exit code 1, and GitHub blocked merging. The test PR was closed without merging.
+
+### Remaining hardening opportunities
+
+- Protect security workflow and scanner policy changes.
+- Automate regression testing of the actual security gate implementation.
+- Validate scanner-specific failures through pull request enforcement.
+- Introduce independent approval requirements when additional collaborators are available.
+
+## Historical investigation — October 2026
+
+The following sections retain the original investigation and evidence for historical reference. Repository visibility, Code Scanning availability and branch protection blockers described below have since been addressed.
+
+Latest investigation: 2026-10-30. Work branch: `fix/clean-demo-isolation`, based on
+`main` commit `dbf366a82b56bb2ecd388ba2eb8a87de4fa496b8`. The previous CodeQL fix is
+now on main. This investigation's changes remain local; nothing has been pushed or merged.
+
+## Latest main runs and current blocker
+
+Both runs used the exact main SHA above and the `workflow_dispatch` event:
+
+- [Run #26, clean](https://github.com/HSheng542/cicd-pipeline/actions/runs/40997322542),
+  2026-10-30 11:25:45 MYT: `demo_mode=false`, confirmed by `.gitleaks.toml`,
+  `codeql-config.yml`, the baseline image build, and the baseline Terraform step.
+- [Run #27, demo](https://github.com/HSheng542/cicd-pipeline/actions/runs/40998007725),
+  2026-10-30 11:33:03 MYT: `demo_mode=true`, confirmed by `.gitleaks-demo.toml`,
+  `codeql-demo-config.yml`, the insecure image build, and the demo Terraform step.
+
+The REST run metadata does not expose dispatch inputs directly; the mode values
+above are verified from the existing boolean input expressions and executed steps.
+Logs and all four SARIF artifacts were downloaded for both runs.
+On 2026-10-30, automated checks against both actual artifact sets verified the
+selected modes, SHA equality, finding counts, CodeQL gate exits 0/1, clean source
+isolation, token permissions, and successful artifact preservation. The existing
+73 tests and Ruff passed again. Local raw evidence and the machine-readable
+comparison are ignored under `reports/mode-investigation/`.
+
+| Job | Clean #26 | Demo #27 |
+| --- | --- | --- |
+| Ruff and pytest | Passed | Passed |
+| Gitleaks | Passed: 0 findings | Intended failure: 1 fake-token finding |
+| CodeQL | Gate passed: 0 findings; Analyze step failed uploading SARIF | Gate correctly failed: `py/code-injection`, error, 9.3; SARIF upload also failed |
+| Checkov | Scanner passed 20 checks, 0 failures; baseline SARIF upload failed | Scanner failed on 3 intentional violations; demo SARIF upload also failed |
+| Trivy | Vulnerability gate passed; SARIF upload failed | Gate failed on 24 fixed critical vulnerabilities; SARIF upload also failed |
+| Dependency Review | Skipped: manual run | Skipped: manual run |
+| Final Security gate | Failed because required jobs failed | Failed because required jobs failed |
+
+The shared configuration error in CodeQL, Checkov, and Trivy is:
+
+```text
+Code scanning is not enabled for this repository. Please enable code scanning in the repository settings.
+```
+
+Authenticated repository metadata reports **private** visibility, and the Code
+Scanning API returns HTTP **403**. Both run logs confirm `SecurityEvents: write`:
+this is feature availability, not an omitted token permission. The existing
+workflow intentionally treats failed report uploads as failed jobs.
+
+Required correction: restore eligible Code Scanning access. For this personal
+learning repository, public visibility supports Code Scanning. Keeping it private
+requires an eligible organization with GitHub Code Security enabled; GitHub Pro
+alone does not provide private Code Scanning. See
+[GitHub's private-repository troubleshooting](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/private-repository-enablement).
+Changing visibility exposes repository content/history and Actions logs, so that
+decision remains with the owner. No visibility, licensing, permission, suppression,
+scanner, or threshold setting was changed. SARIF upload failures remain blocking.
+
+No demo leakage was found in clean mode: CodeQL extracted only the two files in
+`src/demo_app`; Gitleaks used the baseline's training-path allowlist; Checkov
+scanned only `terraform`; the baseline Docker build copies only the app and its
+manifest and excludes `security-demos`. Clean Trivy's six findings are genuine
+baseline **pip 25.0.1** vulnerabilities (5 medium, 1 low), not training fixtures.
+They remain reported and correctly do not trip the fixed-critical-only gate.
+
+The original CodeQL fix is now validated in actual GitHub execution: clean SARIF
+has zero results; demo SARIF has one qualifying result and its gate exits 1.
+Code Scanning uploads and a fully green clean workflow remain **unvalidated after
+correction**, because repository feature availability has not been restored.
+Only this validation record and the README prerequisites required updates on
+the investigation branch; the scanner configurations already select the correct
+targets and thresholds. No scanner code change is needed for these failures.
 
 ## Root cause and fixes
 
@@ -70,38 +216,31 @@ project dependencies or global analyzer installation were added.
 
 ## Remaining GitHub validation
 
-Full clean/demo runs of the modified workflow are **not yet completed** because
-publishing the branch requires the repository owner's approval. Docker is not
-running locally, so a new local container build/scan was unavailable.
+1. Owner chooses public visibility or eligible private Code Security access.
+   Keep the existing advanced CodeQL workflow; do not add a duplicate default setup.
+2. Rerun DevSecOps CI on main with `demo_mode=false`. Require every applicable
+   job and all three Code Scanning uploads to pass, including the final gate.
+3. Run the same main SHA with `demo_mode=true`. Require the four scanners to
+   detect intentional qualifying findings, preserve reports, and fail the final
+   gate. SARIF uploads themselves must now succeed. Record the new run URLs and SHAs.
+4. Separately test a PR: Dependency Review skips on manual runs, and its private
+   repository support also requires Code Security. A manual failure alone cannot
+   demonstrate that a PR is blocked from merging.
 
-After approval to commit and push `fix/security-validation`:
-
-1. Open Actions > DevSecOps CI > Run workflow. Select **fix/security-validation**.
-2. Leave `demo_mode` unchecked for Scenario A. Expect every applicable scanner
-   and the final Security gate to pass. Dependency Review skips on manual runs.
-3. Run the same branch again with `demo_mode` checked for Scenario B. Expect
-   Gitleaks, CodeQL, Checkov, Trivy, and the final gate to fail on findings. Confirm
-   that CodeQL reports `py/code-injection`, score 9.3, and gate exit 1; preserve SARIF.
-4. Record both run URLs, commit SHAs, and job results here. Inspect the actual
-   finding output; an authentication, download, or report error does not count
-   as a successful negative test. Vulnerability counts may change as databases update.
-
-On 2026-10-27 the GitHub API reported `main.protected=false`, no rulesets, and no
-classic branch protection. A failed manual run therefore **does not prove merge
-blocking**. To test enforcement, the owner must first configure an active rule
-for `main` that requires a PR and the actual Security gate check. Then open a
-separate temporary vulnerability PR, verify GitHub blocks merging, and close it
-without merging. Do not enable a global demo mode on this fix PR: the demo fixture
-must remain excluded from normal application scans.
+On 2026-10-30, `main.protected=false`; querying rulesets returns HTTP 403 with
+"Upgrade to GitHub Pro or make this repository public to enable this feature."
+Once available, the owner must configure an active main rule requiring a PR and
+the actual Security gate check before attempting a merge-blocking pilot.
+Repository settings and licensing cannot be repaired by a code-only branch change.
 
 ## Scanner result summary
 
 | Control | Expected clean / demo | Actual validated behavior | Further action |
 | --- | --- | --- | --- |
-| Ruff and pytest | Pass / pass | Run #24 passed; local 73 tests and lint passed | New GitHub A/B runs |
-| Gitleaks | Pass / finding failure | Run #24: 1 fake-token finding (`demo-fake-api-key`); redacted SARIF artifact saved | New GitHub A/B runs |
-| CodeQL | Pass / qualifying finding failure | Old run #24: 0 findings; repaired local clean: 0/pass; demo: 1 finding, 9.3/error/fail | New GitHub A/B runs |
-| Checkov | Pass / finding failure | Run #24: 3 intended findings: `CKV_AWS_23`, `CKV_AWS_24`, `CKV2_AWS_5`; SARIF saved/uploaded | New GitHub A/B runs |
-| Trivy | Pass / fixed critical failure | Run #24: 207 SARIF results; critical gate found 24 fixed critical vulnerabilities, e.g. `CVE-2022-1664`; SARIF saved/uploaded | New GitHub A/B runs |
-| Dependency Review | Pass on safe PR / skipped manually | PT 01 PR passed; run #24 skipped as designed; Dependabot updates are separate | A new PR run; no vulnerability was introduced to dependencies here |
-| Final Security gate | Pass / fail | Historical clean #13 passed; demo #24 failed | New GitHub A/B runs and separately verify required-check merge enforcement |
+| Ruff and pytest | Pass / pass | #26 and #27 passed; local 73 tests passed | None identified |
+| Gitleaks | Pass / finding failure | #26: 0; #27: 1 fake token, redacted SARIF saved | None identified |
+| CodeQL | Pass / qualifying finding failure | #26: 0/pass at severity gate; #27: 1 finding, 9.3/error/fail; both upload failures | Restore Code Scanning access, rerun |
+| Checkov | Pass / finding failure | #26: 20 passed/0 failed; #27: `CKV_AWS_23`, `CKV_AWS_24`, `CKV2_AWS_5`; both uploads failed, artifacts saved | Restore Code Scanning access, rerun |
+| Trivy | Pass / fixed critical failure | #26: 5 medium/1 low, gate passed; #27: 24 fixed critical, gate failed; both uploads failed, artifacts saved | Restore Code Scanning access, rerun; retain lower-severity baseline findings |
+| Dependency Review | Pass on safe PR / skipped manually | #26 and #27 skipped correctly; previous public PT 01 PR passed | Verify PR once feature access is available |
+| Final Security gate | Pass / fail | #26 and #27 failed; currently appropriate because required report uploads failed | Restore feature access and verify new runs; separately test main's required checks |
